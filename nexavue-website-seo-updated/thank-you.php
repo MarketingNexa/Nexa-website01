@@ -12,7 +12,7 @@ unset($_SESSION['nexavue_contact_name'], $_SESSION['nexavue_contact_confirmation
 session_write_close();
 
 if (!is_string($name) || $name === '') {
-	header('Location: /contact.html', true, 303);
+	header('Location: /contact/', true, 303);
 	exit;
 }
 
@@ -37,10 +37,10 @@ $confirmation_sent = $confirmation_sent === true;
 <body class="min-h-screen bg-slate-50">
 	<header class="border-b border-slate-200 bg-white">
 		<div class="mx-auto flex h-20 max-w-6xl items-center justify-between px-6">
-			<a href="/index.html" class="text-2xl font-extrabold tracking-tighter text-slate-800" aria-label="NexaVue home">
+			<a href="/" class="text-2xl font-extrabold tracking-tighter text-slate-800" aria-label="NexaVue home">
 				NEXA<span class="text-teal-700">VUE</span>
 			</a>
-			<a href="/contact.html" class="font-semibold text-teal-700 hover:text-teal-800">Contact</a>
+			<a href="/contact/" class="font-semibold text-teal-700 hover:text-teal-800">Contact</a>
 		</div>
 	</header>
 	<main class="px-6 py-20">
@@ -54,7 +54,7 @@ $confirmation_sent = $confirmation_sent === true;
 			<?php else : ?>
 				<p class="mt-3 text-sm text-slate-500">A confirmation email has been sent to the address you provided.</p>
 			<?php endif; ?>
-			<a href="/index.html" class="mt-8 inline-block rounded-full bg-teal-700 px-8 py-3 font-bold text-white transition hover:bg-teal-800">Back to Home</a>
+			<a href="/" class="mt-8 inline-block rounded-full bg-teal-700 px-8 py-3 font-bold text-white transition hover:bg-teal-800">Back to Home</a>
 		</section>
 	</main>
 </body>

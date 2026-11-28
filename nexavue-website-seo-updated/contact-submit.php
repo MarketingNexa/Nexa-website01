@@ -25,7 +25,7 @@ function nexavue_contact_error(int $status, string $title, string $message): voi
 		<main>
 			<h1><?php echo htmlspecialchars($title, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'); ?></h1>
 			<p><?php echo htmlspecialchars($message, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'); ?></p>
-			<p><a href="/contact.html">Return to the contact page</a> or email <a href="mailto:sales@nexavuetechnologies.com">sales@nexavuetechnologies.com</a>.</p>
+			<p><a href="/contact/">Return to the contact page</a> or email <a href="mailto:sales@nexavuetechnologies.com">sales@nexavuetechnologies.com</a>.</p>
 		</main>
 	</body>
 	</html>
