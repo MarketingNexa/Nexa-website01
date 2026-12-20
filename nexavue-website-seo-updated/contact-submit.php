@@ -133,8 +133,8 @@ if (!$rate_limit_saved) {
 	nexavue_contact_error(503, 'Unable to submit inquiry', 'Please try again later or email sales@nexavuetechnologies.com.');
 }
 
-// SMTP settings live in mail-config.php OUTSIDE the website folder (one level above it),
-// so the password is never downloadable. Override the location with NEXAVUE_MAIL_CONFIG.
+// Copy mail-config.example.php to mail-config.php in the parent folder so the password
+// is never downloadable. Override the location with NEXAVUE_MAIL_CONFIG.
 $mail_config_path = getenv('NEXAVUE_MAIL_CONFIG') ?: dirname(__DIR__) . DIRECTORY_SEPARATOR . 'mail-config.php';
 $mail_config = is_file($mail_config_path) ? require $mail_config_path : null;
 if (
@@ -279,5 +279,5 @@ $_SESSION['nexavue_contact_name'] = $name;
 $_SESSION['nexavue_contact_confirmation_sent'] = $customer_email_sent;
 session_write_close();
 
-header('Location: /thank-you.php', true, 303);
+header('Location: /thank-you', true, 303);
 exit;
