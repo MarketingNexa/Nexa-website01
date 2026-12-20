@@ -133,10 +133,24 @@ if (!$rate_limit_saved) {
 	nexavue_contact_error(503, 'Unable to submit inquiry', 'Please try again later or email sales@nexavuetechnologies.com.');
 }
 
-if (!function_exists('mail')) {
-	error_log('NexaVue contact form: PHP mail() is unavailable.');
+// SMTP settings live in mail-config.php OUTSIDE the website folder (one level above it),
+// so the password is never downloadable. Override the location with NEXAVUE_MAIL_CONFIG.
+$mail_config_path = getenv('NEXAVUE_MAIL_CONFIG') ?: dirname(__DIR__) . DIRECTORY_SEPARATOR . 'mail-config.php';
+$mail_config = is_file($mail_config_path) ? require $mail_config_path : null;
+if (
+	!is_array($mail_config)
+	|| empty($mail_config['host'])
+	|| empty($mail_config['username'])
+	|| !isset($mail_config['password'])
+	|| $mail_config['password'] === ''
+) {
+	error_log('NexaVue contact form: SMTP settings are missing. Expected them in ' . $mail_config_path);
 	nexavue_contact_error(503, 'Email service unavailable', 'Please email sales@nexavuetechnologies.com directly while we resolve this issue.');
 }
+
+require __DIR__ . '/lib/PHPMailer/Exception.php';
+require __DIR__ . '/lib/PHPMailer/PHPMailer.php';
+require __DIR__ . '/lib/PHPMailer/SMTP.php';
 
 if (!session_start()) {
 	error_log('NexaVue contact form: could not start a session for the confirmation page.');
@@ -144,39 +158,119 @@ if (!session_start()) {
 }
 
 $sales_email = 'sales@nexavuetechnologies.com';
-$sender = 'sales@nexavuetechnologies.com';
-$sales_headers = implode(
-	"\r\n",
-	array(
-		'From: NexaVue Website <' . $sender . '>',
-		'Reply-To: ' . $email,
-		'MIME-Version: 1.0',
-		'Content-Type: text/plain; charset=UTF-8',
-	)
-);
-$customer_headers = implode(
-	"\r\n",
-	array(
-		'From: NexaVue Technologies <' . $sender . '>',
-		'Reply-To: ' . $sales_email,
-		'MIME-Version: 1.0',
-		'Content-Type: text/plain; charset=UTF-8',
-	)
-);
-$sales_body = "Inquiry registered by {$name}, kindly contact as soon as possible.\n\n"
+// Who receives the inquiry notification. Set 'notify_to' in mail-config.php to override (e.g. while testing).
+$notify_email = (string) ($mail_config['notify_to'] ?? $sales_email);
+$sender = (string) ($mail_config['from'] ?? $mail_config['username']);
+$site_url = 'https://www.nexavuetechnologies.com';
+
+function nexavue_h(string $value): string
+{
+	return htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+}
+
+/**
+ * Sends a plain text + HTML email through the SMTP server from mail-config.php (PHPMailer).
+ */
+function nexavue_send_mail(array $config, string $to, string $subject, string $text, string $html, string $from_name, string $from, string $reply_to): bool
+{
+	$mail = new PHPMailer\PHPMailer\PHPMailer(true);
+	try {
+		$mail->isSMTP();
+		$mail->Host = (string) $config['host'];
+		$mail->Port = (int) ($config['port'] ?? 465);
+		$mail->SMTPAuth = true;
+		$mail->Username = (string) $config['username'];
+		$mail->Password = (string) $config['password'];
+		$mail->SMTPSecure = ($config['encryption'] ?? 'ssl') === 'tls'
+			? PHPMailer\PHPMailer\PHPMailer::ENCRYPTION_STARTTLS
+			: PHPMailer\PHPMailer\PHPMailer::ENCRYPTION_SMTPS;
+		$mail->Timeout = 20;
+		$mail->CharSet = PHPMailer\PHPMailer\PHPMailer::CHARSET_UTF8;
+
+		$mail->setFrom($from, $from_name);
+		$mail->addReplyTo($reply_to);
+		$mail->addAddress($to);
+		$mail->isHTML(true);
+		$mail->Subject = $subject;
+		$mail->Body = $html;
+		$mail->AltBody = $text;
+
+		return $mail->send();
+	} catch (PHPMailer\PHPMailer\Exception $e) {
+		error_log('NexaVue contact form: SMTP send to ' . $to . ' failed: ' . $mail->ErrorInfo);
+		return false;
+	}
+}
+
+function nexavue_email_layout(string $content_html): string
+{
+	return '<!doctype html><html><body style="margin:0;padding:0;background:#f1f5f9;">'
+		. '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f1f5f9;padding:32px 12px;">'
+		. '<tr><td align="center">'
+		. '<table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#ffffff;border-radius:12px;overflow:hidden;font-family:Arial,Helvetica,sans-serif;color:#1e293b;">'
+		. '<tr><td style="background:#0f766e;padding:24px 32px;font-size:24px;font-weight:800;color:#ffffff;letter-spacing:-0.5px;">NEXA<span style="color:#99f6e4;">VUE</span></td></tr>'
+		. '<tr><td style="padding:32px;font-size:15px;line-height:1.6;">' . $content_html . '</td></tr>'
+		. '<tr><td style="background:#f8fafc;padding:20px 32px;font-size:12px;color:#64748b;border-top:1px solid #e2e8f0;">'
+		. 'NexaVue Technologies &middot; <a href="https://www.nexavuetechnologies.com" style="color:#0f766e;">www.nexavuetechnologies.com</a><br>'
+		. '<a href="mailto:sales@nexavuetechnologies.com" style="color:#0f766e;">sales@nexavuetechnologies.com</a> &middot; +91 73918 09187'
+		. '</td></tr></table></td></tr></table></body></html>';
+}
+
+date_default_timezone_set('Asia/Kolkata');
+$submitted_at = date('d M Y, h:i A T');
+$first_name = explode(' ', $name)[0];
+
+// ---------- 1) Notification to the sales team ----------
+$sales_subject = 'New demo request: ' . $subject . ' (' . $name . ')';
+$sales_text = "New inquiry from the website contact form.\n\n"
 	. "Name: {$name}\n"
 	. "Email: {$email}\n"
-	. "Subject: {$subject}\n\n"
-	. "Message:\n{$message}\n";
-$customer_body = "Thank you for contacting NexaVue. Our sales team will contact you within the next 24 hours.\n";
-$mail_parameters = '-f' . $sender;
+	. "Subject: {$subject}\n"
+	. "Received: {$submitted_at}\n\n"
+	. "Message:\n{$message}\n\n"
+	. "Reply to this email to respond to the client directly.\n";
+$sales_html = nexavue_email_layout(
+	'<h2 style="margin:0 0 16px;font-size:20px;">New demo request</h2>'
+	. '<p style="margin:0 0 20px;">A visitor submitted the contact form. Please get in touch within 24 hours.</p>'
+	. '<table role="presentation" cellpadding="8" cellspacing="0" style="width:100%;border-collapse:collapse;font-size:14px;">'
+	. '<tr><td style="background:#f8fafc;font-weight:bold;width:110px;border:1px solid #e2e8f0;">Name</td><td style="border:1px solid #e2e8f0;">' . nexavue_h($name) . '</td></tr>'
+	. '<tr><td style="background:#f8fafc;font-weight:bold;border:1px solid #e2e8f0;">Email</td><td style="border:1px solid #e2e8f0;"><a href="mailto:' . nexavue_h($email) . '" style="color:#0f766e;">' . nexavue_h($email) . '</a></td></tr>'
+	. '<tr><td style="background:#f8fafc;font-weight:bold;border:1px solid #e2e8f0;">Subject</td><td style="border:1px solid #e2e8f0;">' . nexavue_h($subject) . '</td></tr>'
+	. '<tr><td style="background:#f8fafc;font-weight:bold;border:1px solid #e2e8f0;">Received</td><td style="border:1px solid #e2e8f0;">' . nexavue_h($submitted_at) . '</td></tr>'
+	. '</table>'
+	. '<p style="margin:24px 0 8px;font-weight:bold;">Message</p>'
+	. '<div style="background:#f8fafc;border-left:4px solid #0f766e;padding:14px 16px;white-space:pre-wrap;">' . nl2br(nexavue_h($message)) . '</div>'
+	. '<p style="margin:24px 0 0;color:#64748b;font-size:13px;">Tip: just press Reply. It goes straight to the client.</p>'
+);
 
-if (!@mail($sales_email, 'New website inquiry', $sales_body, $sales_headers, $mail_parameters)) {
+if (!nexavue_send_mail($mail_config, $notify_email, $sales_subject, $sales_text, $sales_html, 'NexaVue Website', $sender, $email)) {
 	error_log('NexaVue contact form: sales notification could not be accepted by the mail transport.');
 	nexavue_contact_error(503, 'Unable to submit inquiry', 'Your inquiry could not be delivered. Please email sales@nexavuetechnologies.com directly.');
 }
 
-$customer_email_sent = @mail($email, 'Thank you for contacting NexaVue', $customer_body, $customer_headers, $mail_parameters);
+// ---------- 2) Thank-you email to the client ----------
+$customer_subject = 'Thank you for contacting NexaVue Technologies';
+$customer_text = "Hi {$first_name},\n\n"
+	. "Thank you for reaching out to NexaVue Technologies. We have received your request and a member of our sales team will contact you within 24 hours (Monday to Saturday) to understand your requirements and schedule your demo.\n\n"
+	. "Your request\n"
+	. "Subject: {$subject}\n"
+	. "Message: {$message}\n\n"
+	. "Need something sooner? Reply to this email or call us on +91 73918 09187.\n\n"
+	. "Meanwhile, explore our products: {$site_url}/products/\n\n"
+	. "Warm regards,\nSales Team\nNexaVue Technologies\n{$site_url}\n";
+$customer_html = nexavue_email_layout(
+	'<h2 style="margin:0 0 16px;font-size:20px;">Thank you for contacting us, ' . nexavue_h($first_name) . '!</h2>'
+	. '<p style="margin:0 0 16px;">We have received your request. A member of our sales team will contact you <strong>within 24 hours</strong> (Monday to Saturday) to understand your requirements and schedule your <strong>free demo</strong>.</p>'
+	. '<p style="margin:24px 0 8px;font-weight:bold;">Your request</p>'
+	. '<div style="background:#f8fafc;border-left:4px solid #0f766e;padding:14px 16px;font-size:14px;">'
+	. '<strong>Subject:</strong> ' . nexavue_h($subject) . '<br><br>' . nl2br(nexavue_h($message))
+	. '</div>'
+	. '<p style="margin:24px 0 16px;">Need something sooner? Simply reply to this email or call us on <a href="tel:+917391809187" style="color:#0f766e;">+91 73918 09187</a>.</p>'
+	. '<p style="margin:0 0 28px;"><a href="' . $site_url . '/products/" style="display:inline-block;background:#0f766e;color:#ffffff;text-decoration:none;font-weight:bold;padding:12px 26px;border-radius:999px;">Explore our products</a></p>'
+	. '<p style="margin:0;">Warm regards,<br><strong>Sales Team</strong><br>NexaVue Technologies</p>'
+);
+
+$customer_email_sent = nexavue_send_mail($mail_config, $email, $customer_subject, $customer_text, $customer_html, 'NexaVue Technologies', $sender, $sales_email);
 if (!$customer_email_sent) {
 	error_log('NexaVue contact form: customer confirmation could not be accepted by the mail transport.');
 }
